@@ -1,0 +1,13 @@
+// components/site-header.tsx
+<div className="glass backdrop-blur bg-white/60 dark:bg-slate-900/40 text-white">
+  {/* Header content here */}
+</div>
+
+// components/hero.tsx
+<Image
+  src="/path/to/image.jpg"
+  alt="Hero Image"
+  className="mx-auto aspect-video rounded-xl border bg-white object-cover shadow-lg transition-transform duration-500 will-change-transform hover:scale-105"
+  width={800}
+  height={600}
+/>

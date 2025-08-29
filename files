@@ -1,0 +1,563 @@
+"use client"
+
+import Link from "next/link"
+import { Button } from "@/components/ui/button"
+import { Cpu, ShieldCheck } from 'lucide-react'
+import { usePathname } from "next/navigation"
+import { cn } from "@/lib/utils"
+
+const nav = [
+{ href: "/", label: "Home" },
+{ href: "/about", label: "About" },
+{ href: "/gallery", label: "Gallery" },
+{ href: "/team", label: "Team" },
+]
+
+export default function SiteHeader() {
+const pathname = usePathname()
+
+return (
+  <header className="sticky top-0 z-40 w-full border-b bg-white/80 backdrop-blur">
+    <div className="mx-auto flex h-14 max-w-6xl items-center gap-4 px-4">
+      <Link href="/" className="flex items-center gap-2">
+        <div className="flex size-8 items-center justify-center rounded-md bg-gradient-to-br from-blue-600 to-yellow-400 text-white shadow">
+          <Cpu className="size-5" />
+        </div>
+        <span className="font-semibold tracking-tight">Prathirawa Doubing Club</span>
+      </Link>
+      <nav className="ml-auto hidden items-center gap-6 sm:flex">
+        {nav.map((item) => (
+          <Link
+            key={item.href}
+            href={item.href}
+            className={cn(
+              "text-sm font-medium transition-colors hover:text-blue-700",
+              pathname === item.href ? "text-blue-700" : "text-muted-foreground"
+            )}
+          >
+            {item.label}
+          </Link>
+        ))}
+        <Button asChild className="gap-2 bg-blue-700 hover:bg-blue-800">
+          <Link href="/admin" aria-label="Admin Verification">
+            <ShieldCheck className="size-4" />
+            Admin Verification
+          </Link>
+        </Button>
+      </nav>
+    </div>
+  </header>
+)
+}
+
+"use client"
+
+import { useEffect, useState } from "react"
+import Image from "next/image"
+import { db, isFirebaseConfigured } from "@/lib/firebase"
+import { collection, onSnapshot, orderBy, query } from "firebase/firestore"
+import type { GalleryItem } from "@/types/entities"
+
+export default function GalleryGrid() {
+const [items, setItems] = useState<GalleryItem[]>([])
+
+useEffect(() => {
+  if (!isFirebaseConfigured || !db) return
+  const q = query(collection(db, "gallery"), orderBy("createdAt", "desc"))
+  const unsub = onSnapshot(q, (snap) => {
+    const list: GalleryItem[] = []
+    snap.forEach((doc) => list.push({ id: doc.id, ...(doc.data() as any) }))
+    setItems(list)
+  })
+  return () => unsub()
+}, [])
+
+if (!isFirebaseConfigured) {
+  return (
+    <div className="rounded-md border border-dashed p-6 text-sm text-muted-foreground">
+      Firebase isn&apos;t connected yet. Add your Firebase environment variables to enable the live Gallery.
+    </div>
+  )
+}
+
+return (
+  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3">
+    {items.map((item) => (
+      <figure key={item.id} className="group overflow-hidden rounded-lg border bg-white">
+        <Image
+          src={item.imageUrl || "/placeholder.svg?height=480&width=640&query=club%20event%20photo"}
+          alt={item.title || "Gallery image"}
+          width={640}
+          height={360}
+          className="aspect-video w-full object-cover transition-transform group-hover:scale-105"
+        />
+        <figcaption className="p-3 text-sm text-slate-700">{item.title}</figcaption>
+      </figure>
+    ))}
+    {items.length === 0 && (
+      <div className="col-span-full rounded-md border border-dashed p-8 text-center text-sm text-muted-foreground">
+        No gallery items yet. Check back soon.
+      </div>
+    )}
+  </div>
+)
+}
+
+"use client"
+
+import { useEffect, useState } from "react"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { Textarea } from "@/components/ui/textarea"
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { Select, SelectTrigger, SelectContent, SelectItem, SelectValue } from "@/components/ui/select"
+import { ROLES } from "@/utils/roles"
+import type { TeamMember, GalleryItem } from "@/types/entities"
+import { auth, db, storage } from "@/lib/firebase"
+import {
+addDoc,
+collection,
+deleteDoc,
+doc,
+onSnapshot,
+orderBy,
+query,
+serverTimestamp,
+updateDoc,
+getDoc,
+} from "firebase/firestore"
+import { onAuthStateChanged, signOut, type User } from "firebase/auth"
+import { getDownloadURL, ref, uploadBytes, deleteObject } from "firebase/storage"
+import Image from "next/image"
+import { Trash2, Upload, LogOut } from 'lucide-react'
+
+type AdminState = {
+user: User | null
+isAdmin: boolean
+loading: boolean
+}
+
+async function checkIsAdmin(email: string | null): Promise<boolean> {
+if (!email) return false
+const adminDoc = await getDoc(doc(db, "admins", email))
+return adminDoc.exists()
+}
+
+export default function AdminDashboard() {
+const [admin, setAdmin] = useState<AdminState>({ user: null, isAdmin: false, loading: true })
+const [team, setTeam] = useState<TeamMember[]>([])
+const [gallery, setGallery] = useState<GalleryItem[]>([])
+
+useEffect(() => {
+  const unsub = onAuthStateChanged(auth, async (user) => {
+    if (user) {
+      const ok = await checkIsAdmin(user.email)
+      setAdmin({ user, isAdmin: ok, loading: false })
+      if (!ok) {
+        await signOut(auth)
+        setAdmin({ user: null, isAdmin: false, loading: false })
+        alert("Your account is not an admin.")
+      }
+    } else {
+      setAdmin({ user: null, isAdmin: false, loading: false })
+    }
+  })
+  return () => unsub()
+}, [])
+
+useEffect(() => {
+  const q1 = query(collection(db, "team"), orderBy("createdAt", "desc"))
+  const un1 = onSnapshot(q1, (snap) => {
+    const list: TeamMember[] = []
+    snap.forEach((d) => list.push({ id: d.id, ...(d.data() as any) }))
+    setTeam(list)
+  })
+  const q2 = query(collection(db, "gallery"), orderBy("createdAt", "desc"))
+  const un2 = onSnapshot(q2, (snap) => {
+    const list: GalleryItem[] = []
+    snap.forEach((d) => list.push({ id: d.id, ...(d.data() as any) }))
+    setGallery(list)
+  })
+  return () => {
+    un1()
+    un2()
+  }
+}, [])
+
+if (admin.loading) {
+  return <div className="p-8 text-center text-sm text-muted-foreground">Loading dashboard…</div>
+}
+if (!admin.user || !admin.isAdmin) {
+  return <div className="p-8 text-center text-sm text-muted-foreground">Please log in as an admin.</div>
+}
+
+return (
+  <div className="space-y-6">
+    <div className="flex items-center justify-between rounded-lg border bg-gradient-to-r from-blue-600 to-yellow-400 p-4 text-white">
+      <div>
+        <h2 className="text-lg font-semibold">Admin Dashboard</h2>
+        <p className="text-sm opacity-90">{admin.user.email}</p>
+      </div>
+      <Button
+        variant="secondary"
+        onClick={() => signOut(auth)}
+        className="gap-2 bg-white text-blue-800 hover:bg-yellow-50"
+      >
+        <LogOut className="size-4" />
+        Sign out
+      </Button>
+    </div>
+
+    <Tabs defaultValue="team">
+      <TabsList>
+        <TabsTrigger value="team">Manage Team</TabsTrigger>
+        <TabsTrigger value="gallery">Manage Gallery</TabsTrigger>
+      </TabsList>
+
+      <TabsContent value="team" className="space-y-6">
+        <TeamCreateForm />
+        <Card>
+          <CardHeader>
+            <CardTitle>Team Members</CardTitle>
+            <CardDescription>Add, edit, or remove team members.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {team.map((m) => (
+                <TeamItem key={m.id} member={m} />
+              ))}
+              {team.length === 0 && (
+                <div className="col-span-full rounded-md border border-dashed p-8 text-center text-sm text-muted-foreground">
+                  No team members yet.
+                </div>
+              )}
+            </div>
+          </CardContent>
+        </Card>
+      </TabsContent>
+
+      <TabsContent value="gallery" className="space-y-6">
+        <GalleryCreateForm />
+        <Card>
+          <CardHeader>
+            <CardTitle>Gallery</CardTitle>
+            <CardDescription>Upload and curate club photos.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3">
+              {gallery.map((g) => (
+                <GalleryItemCard key={g.id} item={g} />
+              ))}
+              {gallery.length === 0 && (
+                <div className="col-span-full rounded-md border border-dashed p-8 text-center text-sm text-muted-foreground">
+                  No gallery items yet.
+                </div>
+              )}
+            </div>
+          </CardContent>
+        </Card>
+      </TabsContent>
+    </Tabs>
+  </div>
+)
+}
+
+function TeamCreateForm() {
+const [name, setName] = useState("")
+const [role, setRole] = useState<string>("Member")
+const [bio, setBio] = useState("")
+const [file, setFile] = useState<File | null>(null)
+const [loading, setLoading] = useState(false)
+
+const onSubmit = async (e: React.FormEvent) => {
+  e.preventDefault()
+  setLoading(true)
+  try {
+    let photoUrl: string | undefined
+    let storagePath: string | undefined
+    if (file) {
+      storagePath = `team/${Date.now()}-${file.name}`
+      const storageRef = ref(storage, storagePath)
+      await uploadBytes(storageRef, file)
+      photoUrl = await getDownloadURL(storageRef)
+    }
+    await addDoc(collection(db, "team"), {
+      name,
+      role,
+      bio,
+      photoUrl: photoUrl || null,
+      storagePath: storagePath || null,
+      createdAt: Date.now(),
+      createdAtServer: serverTimestamp(),
+    })
+    setName("")
+    setBio("")
+    setRole("Member")
+    setFile(null)
+  } finally {
+    setLoading(false)
+  }
+}
+
+return (
+  <Card>
+    <CardHeader>
+      <CardTitle>Add Team Member</CardTitle>
+      <CardDescription>Provide member details and optional photo.</CardDescription>
+    </CardHeader>
+    <CardContent>
+      <form onSubmit={onSubmit} className="grid gap-4 sm:grid-cols-2">
+        <div className="space-y-2">
+          <Label htmlFor="member-name">Full Name</Label>
+          <Input
+            id="member-name"
+            placeholder="e.g. Alex Perera"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            required
+          />
+        </div>
+        <div className="space-y-2">
+          <Label>Role</Label>
+          <Select value={role} onValueChange={setRole}>
+            <SelectTrigger>
+              <SelectValue placeholder="Select a role" />
+            </SelectTrigger>
+            <SelectContent>
+              {ROLES.map((r) => (
+                <SelectItem key={r} value={r}>
+                  {r}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="space-y-2 sm:col-span-2">
+          <Label htmlFor="member-bio">Bio (optional)</Label>
+          <Textarea
+            id="member-bio"
+            placeholder="Short description, interests, achievements..."
+            value={bio}
+            onChange={(e) => setBio(e.target.value)}
+            rows={3}
+          />
+        </div>
+        <div className="space-y-2">
+          <Label htmlFor="member-photo">Photo (optional)</Label>
+          <Input
+            id="member-photo"
+            type="file"
+            accept="image/*"
+            onChange={(e) => setFile(e.target.files?.[0] || null)}
+          />
+        </div>
+        <div className="sm:col-span-2">
+          <Button type="submit" className="gap-2 bg-blue-700 hover:bg-blue-800" disabled={loading}>
+            <Upload className="size-4" />
+            {loading ? "Uploading..." : "Add Member"}
+          </Button>
+        </div>
+      </form>
+    </CardContent>
+  </Card>
+)
+}
+
+function TeamItem({ member }: { member: TeamMember }) {
+const [name, setName] = useState(member.name || "")
+const [role, setRole] = useState<string>(member.role || "Member")
+const [bio, setBio] = useState(member.bio || "")
+const [file, setFile] = useState<File | null>(null)
+const [saving, setSaving] = useState(false)
+const [deleting, setDeleting] = useState(false)
+
+const onSave = async () => {
+  setSaving(true)
+  try {
+    let photoUrl = member.photoUrl
+    let storagePath = member.storagePath
+    if (file) {
+      if (storagePath) {
+        try {
+          await deleteObject(ref(storage, storagePath))
+        } catch {}
+      }
+      storagePath = `team/${Date.now()}-${file.name}`
+      const storageRef = ref(storage, storagePath)
+      await uploadBytes(storageRef, file)
+      photoUrl = await getDownloadURL(storageRef)
+    }
+    await updateDoc(doc(db, "team", member.id), {
+      name,
+      role,
+      bio,
+      photoUrl: photoUrl || null,
+      storagePath: storagePath || null,
+    })
+    setFile(null)
+  } finally {
+    setSaving(false)
+  }
+}
+
+const onDelete = async () => {
+  if (!confirm("Delete this member?")) return
+  setDeleting(true)
+  try {
+    if (member.storagePath) {
+      try {
+        await deleteObject(ref(storage, member.storagePath))
+      } catch {}
+    }
+    await deleteDoc(doc(db, "team", member.id))
+  } finally {
+    setDeleting(false)
+  }
+}
+
+return (
+  <Card>
+    <CardContent className="space-y-3 p-4">
+      <div className="flex items-center gap-3">
+        <Image
+          src={member.photoUrl || "/placeholder.svg?height=128&width=128&query=student%20profile%20portrait"}
+          alt={member.name}
+          width={80}
+          height={80}
+          className="size-20 rounded-md object-cover"
+        />
+        <div className="flex-1 space-y-2">
+          <Input value={name} onChange={(e) => setName(e.target.value)} />
+          <Select value={role} onValueChange={setRole}>
+            <SelectTrigger>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {ROLES.map((r) => (
+                <SelectItem key={r} value={r}>
+                  {r}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      </div>
+      <Textarea value={bio} onChange={(e) => setBio(e.target.value)} rows={3} placeholder="Bio" />
+      <div className="flex items-center gap-3">
+        <Input type="file" accept="image/*" onChange={(e) => setFile(e.target.files?.[0] || null)} />
+        <Button onClick={onSave} disabled={saving} className="bg-blue-700 hover:bg-blue-800">
+          {saving ? "Saving..." : "Save"}
+        </Button>
+        <Button variant="destructive" onClick={onDelete} disabled={deleting} className="gap-2">
+          <Trash2 className="size-4" />
+          Delete
+        </Button>
+      </div>
+    </CardContent>
+  </Card>
+)
+}
+
+function GalleryCreateForm() {
+const [title, setTitle] = useState("")
+const [file, setFile] = useState<File | null>(null)
+const [loading, setLoading] = useState(false)
+
+const onSubmit = async (e: React.FormEvent) => {
+  e.preventDefault()
+  if (!file) return alert("Please choose an image.")
+  setLoading(true)
+  try {
+    const storagePath = `gallery/${Date.now()}-${file.name}`
+    const storageRef = ref(storage, storagePath)
+    await uploadBytes(storageRef, file)
+    const imageUrl = await getDownloadURL(storageRef)
+    await addDoc(collection(db, "gallery"), {
+      title,
+      imageUrl,
+      storagePath,
+      createdAt: Date.now(),
+      createdAtServer: serverTimestamp(),
+    })
+    setTitle("")
+    setFile(null)
+  } finally {
+    setLoading(false)
+  }
+}
+
+return (
+  <Card>
+    <CardHeader>
+      <CardTitle>Upload to Gallery</CardTitle>
+      <CardDescription>Share moments from our events and workshops.</CardDescription>
+    </CardHeader>
+    <CardContent>
+      <form onSubmit={onSubmit} className="grid gap-4 sm:grid-cols-2">
+        <div className="space-y-2">
+          <Label htmlFor="gallery-title">Title</Label>
+          <Input
+            id="gallery-title"
+            placeholder="e.g. Hackathon 2025"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            required
+          />
+        </div>
+        <div className="space-y-2">
+          <Label htmlFor="gallery-file">Image</Label>
+          <Input id="gallery-file" type="file" accept="image/*" onChange={(e) => setFile(e.target.files?.[0] || null)} />
+        </div>
+        <div className="sm:col-span-2">
+          <Button type="submit" className="gap-2 bg-blue-700 hover:bg-blue-800" disabled={loading}>
+            <Upload className="size-4" />
+            {loading ? "Uploading..." : "Upload"}
+          </Button>
+        </div>
+      </form>
+    </CardContent>
+  </Card>
+)
+}
+
+function GalleryItemCard({ item }: { item: GalleryItem }) {
+const [deleting, setDeleting] = useState(false)
+
+const onDelete = async () => {
+  if (!confirm("Delete this image?")) return
+  setDeleting(true)
+  try {
+    if (item.storagePath) {
+      try {
+        await deleteObject(ref(storage, item.storagePath))
+      } catch {}
+    }
+    await deleteDoc(doc(db, "gallery", item.id))
+  } finally {
+    setDeleting(false)
+  }
+}
+
+return (
+  <Card>
+    <CardContent className="space-y-3 p-4">
+      <Image
+        src={item.imageUrl || "/placeholder.svg?height=480&width=640&query=event%20photo"}
+        alt={item.title}
+        width={640}
+        height={360}
+        className="aspect-video w-full rounded-md object-cover"
+      />
+      <div className="flex items-center justify-between">
+        <p className="font-medium">{item.title}</p>
+        <Button variant="destructive" onClick={onDelete} disabled={deleting} className="gap-2">
+          <Trash2 className="size-4" />
+          Delete
+        </Button>
+      </div>
+    </CardContent>
+  </Card>
+)
+}
